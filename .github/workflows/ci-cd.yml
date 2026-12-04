@@ -9,9 +9,6 @@ on:
     - cron: "0 2 * * *"        # nightly regression build
   workflow_dispatch:
 
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/taskflow
-
 jobs:
   test:
     name: Lint + unit tests
@@ -22,6 +19,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: flake8 app tests
       - run: pytest tests/test_api.py
@@ -34,7 +32,7 @@ jobs:
             coverage.xml
 
   build:
-    name: Build image + integration test
+    name: Build image + integration test + release
     needs: test
     runs-on: ubuntu-latest
     permissions:
@@ -42,10 +40,14 @@ jobs:
       packages: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      image: ${{ steps.meta.outputs.image }}
     steps:
       - uses: actions/checkout@v4
       - id: meta
-        run: echo "version=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "version=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          # GHCR requires a lowercase image name
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/taskflow" >> "$GITHUB_OUTPUT"
       - name: Build and start stack
         run: |
           export APP_VERSION=${{ steps.meta.outputs.version }} APP_ENV=ci
@@ -71,48 +73,48 @@ jobs:
       - name: Push image (Release)
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
-          IMAGE=$(echo "ghcr.io/${GITHUB_REPOSITORY_OWNER}/taskflow" | tr '[:upper:]' '[:lower:]')
           V=${{ steps.meta.outputs.version }}
+          IMAGE=${{ steps.meta.outputs.image }}
           docker tag taskflow:$V $IMAGE:$V
           docker tag taskflow:$V $IMAGE:latest
           docker push $IMAGE:$V
           docker push $IMAGE:latest
 
   deploy-staging:
-    name: Deploy to staging
+    name: Deploy to AWS staging
     needs: build
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment: staging            # Settings > Environments > staging
+    permissions:
+      id-token: write               # required for OIDC
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-kubectl@v4
-      - name: Configure kubeconfig
-        run: echo "${{ secrets.KUBECONFIG_STAGING }}" | base64 -d > "$RUNNER_TEMP/kubeconfig"
-      - name: Deploy
-        env:
-          KUBECONFIG: ${{ runner.temp }}/kubeconfig
-        run: |
-          kubectl apply -k k8s/overlays/staging
-          kubectl -n taskflow-staging set image deployment/taskflow taskflow=$IMAGE:${{ needs.build.outputs.version }}
-          kubectl -n taskflow-staging rollout status deployment/taskflow --timeout=120s
-      - run: scripts/smoke_test.sh ${{ vars.STAGING_URL }} ${{ needs.build.outputs.version }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy container via SSM
+        run: scripts/aws_deploy.sh "${{ vars.STAGING_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" staging "${{ needs.build.outputs.version }}"
+      - name: Smoke test staging
+        run: scripts/smoke_test.sh ${{ vars.STAGING_URL }} ${{ needs.build.outputs.version }}
 
   deploy-production:
-    name: Deploy to production
+    name: Deploy to AWS production
     needs: [build, deploy-staging]
     runs-on: ubuntu-latest
-    environment: production         # add "Required reviewers" here = manual approval gate
+    environment: production         # add "Required reviewers" = manual approval gate
+    permissions:
+      id-token: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: azure/setup-kubectl@v4
-      - name: Configure kubeconfig
-        run: echo "${{ secrets.KUBECONFIG_PRODUCTION }}" | base64 -d > "$RUNNER_TEMP/kubeconfig"
-      - name: Deploy
-        env:
-          KUBECONFIG: ${{ runner.temp }}/kubeconfig
-        run: |
-          kubectl apply -k k8s/overlays/production
-          kubectl -n taskflow-production set image deployment/taskflow taskflow=$IMAGE:${{ needs.build.outputs.version }}
-          kubectl -n taskflow-production rollout status deployment/taskflow --timeout=180s
-      - run: scripts/smoke_test.sh ${{ vars.PROD_URL }} ${{ needs.build.outputs.version }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy container via SSM
+        run: scripts/aws_deploy.sh "${{ vars.PROD_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" production "${{ needs.build.outputs.version }}"
+      - name: Smoke test production
+        run: scripts/smoke_test.sh ${{ vars.PROD_URL }} ${{ needs.build.outputs.version }}
