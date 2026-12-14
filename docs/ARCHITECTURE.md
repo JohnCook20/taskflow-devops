@@ -22,5 +22,5 @@ flowchart LR
 | Env | Runtime | Replicas | Purpose |
 |---|---|---|---|
 | CI | docker compose on runner | 1 | integration + smoke tests |
-| Staging | k8s namespace `taskflow-staging` (or VM via Ansible) | 1 | pre-prod verification |
-| Production | k8s namespace `taskflow-production` (or VM via Ansible) | 3 (HPA 2–5) | live service |
+| Staging | AWS EC2 `t3.small` running k3s, namespace `taskflow-staging`, NodePort 30080 | 1 | pre-prod verification |
+| Production | AWS EC2 `t3.small` running k3s, namespace `taskflow-production`, NodePort 30081 | 3 (HPA 2–5) | live service |

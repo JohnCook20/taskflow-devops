@@ -10,7 +10,7 @@ Plan → Code → Build → Test → Release → Deploy → Operate → Monitor.
 | Build | `Dockerfile` (multi-stage), pipeline *Build Image* stage |
 | Test | `tests/` – pytest unit + integration, flake8 lint, 90% coverage gate, smoke tests |
 | Release | Versioned images (`1.0.<build>`) pushed to GHCR by the pipeline |
-| Deploy | `k8s/` (staging + production overlays), `ansible/` (VM alternative), manual approval gate |
+| Deploy | `k8s/` Kustomize overlays on k3s (AWS EC2) via SSM, manual approval gate; `ansible/` VM alternative |
 | Operate | k8s probes, rolling updates, HPA autoscaling, `rollout undo` on failure |
 | Monitor | `/metrics` → Prometheus (`monitoring/`) → Grafana dashboard + alert rules |
 
@@ -35,7 +35,8 @@ scripts/smoke_test.sh http://localhost:5000 1.0.0
 1. Create a GitHub repo, push this project to `main`.
 2. Edit `YOUR_GITHUB_USER` in `k8s/base/deployment.yaml`.
 3. Push. **Test → Build → Integration test → Push image to GHCR** runs automatically (also nightly via cron).
-4. For the deploy jobs: Settings → Variables add `DEPLOY_ENABLED=true`, `STAGING_URL`, `PROD_URL`; Environments `staging` and `production` (add *Required reviewers* on production for the approval gate); Secrets `KUBECONFIG_STAGING`, `KUBECONFIG_PRODUCTION` (base64 of each kubeconfig).
+4. **Deploy to AWS Kubernetes (k3s on EC2 via SSM + OIDC, no stored keys):** follow `docs/AWS_SETUP.md` (region eu-north-1). The deploy jobs are skipped until you set the repo variable `DEPLOY_ENABLED=true`.
+   (`k8s/` holds the manifests used by both the local cluster and AWS. `ansible/` and `scripts/aws_deploy.sh` are plain-VM/Docker alternatives; Jenkins still deploys with `kubectl`.)
 
 ### Option B – Jenkins
 1. `docker run -d -p 8080:8080 -v jenkins_home:/var/jenkins_home -v /var/run/docker.sock:/var/run/docker.sock jenkins/jenkins:lts` (install Docker CLI + kubectl in it, or use a VM agent).
