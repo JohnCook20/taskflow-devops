@@ -7,7 +7,7 @@ scrape_configs:
   - job_name: taskflow
     metrics_path: /metrics
     static_configs:
-      - targets: ["STAGING_PUBLIC_IP:30080"]     # <-- change
+      - targets: ["16.171.67.211:30080"]
         labels: {environment: staging}
-      - targets: ["PROD_PUBLIC_IP:30081"]        # <-- change
+      - targets: ["13.63.19.181:30081"]
         labels: {environment: production}
