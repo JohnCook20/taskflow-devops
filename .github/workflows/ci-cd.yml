@@ -95,8 +95,8 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - name: Deploy container via SSM
-        run: scripts/aws_deploy.sh "${{ vars.STAGING_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" staging "${{ needs.build.outputs.version }}"
+      - name: Deploy to k3s (Kubernetes) via SSM
+        run: scripts/aws_deploy_k8s.sh "${{ vars.STAGING_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" staging "${{ needs.build.outputs.version }}"
       - name: Smoke test staging
         run: scripts/smoke_test.sh ${{ vars.STAGING_URL }} ${{ needs.build.outputs.version }}
 
@@ -114,7 +114,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - name: Deploy container via SSM
-        run: scripts/aws_deploy.sh "${{ vars.PROD_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" production "${{ needs.build.outputs.version }}"
+      - name: Deploy to k3s (Kubernetes) via SSM
+        run: scripts/aws_deploy_k8s.sh "${{ vars.PROD_INSTANCE_ID }}" "${{ needs.build.outputs.image }}:${{ needs.build.outputs.version }}" production "${{ needs.build.outputs.version }}"
       - name: Smoke test production
         run: scripts/smoke_test.sh ${{ vars.PROD_URL }} ${{ needs.build.outputs.version }}
