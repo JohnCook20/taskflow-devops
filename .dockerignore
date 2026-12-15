@@ -7,6 +7,4 @@ reports
 tests
 docs
 k8s
-ansible
 monitoring
-Jenkinsfile

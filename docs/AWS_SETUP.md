@@ -1,7 +1,9 @@
-# Deploying TaskFlow to Kubernetes on AWS (GitHub Actions → OIDC → SSM → k3s)
+# Deploying TaskFlow to Kubernetes on AWS (GitHub Actions → IAM user → SSM → k3s)
 
-**Design:** GitHub Actions proves its identity to AWS with **OpenID Connect (OIDC)** and assumes an
-IAM role, so **no AWS keys are stored in GitHub**. It deploys through **AWS Systems Manager (SSM)**,
+**Design:** GitHub Actions authenticates to AWS with the access key of a tightly scoped **IAM user**,
+held in encrypted GitHub secrets. (OpenID Connect with short-lived credentials was the intended design,
+but the AWS Free plan does not offer identity providers, so it could not be used; see section 6.)
+It deploys through **AWS Systems Manager (SSM)**,
 so there is **no SSH key and no open port 22**. Each of the two EC2 servers (staging, production)
 runs a single-node **k3s** Kubernetes cluster, and the pipeline applies the Kustomize overlay in
 `k8s/overlays/<environment>`: Deployment (rolling updates, probes), Service (NodePort) and HPA.
@@ -13,7 +15,7 @@ coursework. k3s also bundles metrics-server, so the HPA works without the `--kub
 workaround needed on Docker Desktop. Discuss this trade-off in the report.
 
 **Region:** this guide uses **eu-north-1 (Stockholm)**. Use ONE region for everything and keep the
-console region menu on it, because resources in other regions will not appear. IAM, OIDC and billing
+console region menu on it, because resources in other regions will not appear. IAM and billing
 are global.
 
 > **Cost:** new AWS accounts get free-plan credits and `t3.small` is marked free-tier eligible. Still
@@ -53,27 +55,12 @@ Note both **Instance IDs** (`i-...`) and **public IPs**.
 - Launched with different user data? Run in a session:
   `curl -sfL https://get.k3s.io | sudo sh -s - --write-kubeconfig-mode 644`
 
-## 6. Let GitHub log in to AWS (OIDC)
-1. IAM → Identity providers → Add provider → OpenID Connect
-   - Provider URL `https://token.actions.githubusercontent.com`, Audience `sts.amazonaws.com`
-2. IAM → Roles → Create role → Web identity → that provider, audience `sts.amazonaws.com`;
-   name `github-actions-taskflow`.
-3. Edit the **trust policy** (replace `<ACCOUNT_ID>`, `<GITHUB_USER>/<REPO>`):
-   ```json
-   {
-     "Version": "2012-10-17",
-     "Statement": [{
-       "Effect": "Allow",
-       "Principal": {"Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"},
-       "Action": "sts:AssumeRoleWithWebIdentity",
-       "Condition": {
-         "StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com"},
-         "StringLike": {"token.actions.githubusercontent.com:sub": "repo:<GITHUB_USER>/<REPO>:*"}
-       }
-     }]
-   }
-   ```
-4. Add this **permissions policy** (inline; replace the placeholders; region is `eu-north-1`):
+## 6. Let GitHub log in to AWS (IAM user)
+OIDC (a short-lived role) is the better design, but the AWS Free plan does not offer identity providers,
+so the pipeline uses an IAM user with the smallest permissions that work. A production system should
+use OIDC and rotate keys.
+1. IAM → Users → Create user `github-actions-taskflow`. No console access.
+2. Add this **inline permissions policy** (replace the placeholders; region is `eu-north-1`):
    ```json
    {
      "Version": "2012-10-17",
@@ -95,15 +82,19 @@ Note both **Instance IDs** (`i-...`) and **public IPs**.
      ]
    }
    ```
-5. Copy the role ARN.
+3. Security credentials → Create access key (use case: third-party service). Copy both values once.
+   Never commit them, paste them into chat, or show them in screenshots.
 
 ## 7. Configure GitHub
-Settings → Secrets and variables → Actions → **Variables** (none are secret):
+Settings → Secrets and variables → Actions.
+
+**Secrets** (encrypted): `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from section 6.
+
+**Variables** (none are secret):
 
 | Variable | Value |
 |---|---|
 | `DEPLOY_ENABLED` | `true` |
-| `AWS_ROLE_ARN` | `arn:aws:iam::<ACCOUNT_ID>:role/github-actions-taskflow` |
 | `AWS_REGION` | `eu-north-1` |
 | `STAGING_INSTANCE_ID` | `i-...` |
 | `PROD_INSTANCE_ID` | `i-...` |
@@ -127,7 +118,7 @@ Same version, different `environment`.
 `scripts/aws_deploy_k8s.sh` ships the `k8s/` folder to the instance inside the SSM command, sets the
 overlay's image tag to the new version, runs `kubectl apply -k`, waits for `rollout status`, and runs
 `kubectl rollout undo` if the rollout fails. Rolling updates (`maxUnavailable: 0`) give zero-downtime
-releases. (`scripts/aws_deploy.sh` is the plain-Docker alternative, no Kubernetes.)
+releases.
 
 ## 9. Monitoring
 Edit `monitoring/prometheus.aws.yml` with the two public IPs (ports 30080 and 30081 are already set),
@@ -141,13 +132,12 @@ Grafana :3000. Generate traffic:
 - `taskflow-aws-k8s-pods-staging.png` / `-production.png`: `sudo k3s kubectl get pods,svc,hpa -n taskflow-<env>`
 - `taskflow-aws-k8s-rollout-history.png`: `sudo k3s kubectl -n taskflow-production rollout history deployment/taskflow`
 - `taskflow-aws-health-staging.png` / `-production.png`: `/health`
-- Pipeline run showing staging → approval → production; OIDC role in IAM
+- Pipeline run showing staging → approval → production; the IAM user's policy
 - Rollback demo: push a commit that breaks `/health`; show the failed job and the old version still serving
 - Alert demo: `sudo k3s kubectl -n taskflow-staging scale deployment taskflow --replicas=0`, screenshot the firing alert, scale back to 1
 
 ## Troubleshooting
-- *Not authorized to perform sts:AssumeRoleWithWebIdentity*: the `sub` condition does not match
-  `repo:USER/REPO:*`, or the job lacks `permissions: id-token: write`.
+- *AccessDenied on ssm:SendCommand*: the IAM user's policy has the wrong instance IDs or region.
 - Instance not in Fleet Manager: instance role not attached, no public IP, or wait a few minutes.
 - `k3s: command not found`: user data still running. Check `/var/log/cloud-init-output.log`.
 - `ImagePullBackOff`: the GHCR package is still private.
@@ -156,5 +146,5 @@ Grafana :3000. Generate traffic:
 - Region mismatch: console region menu or `AWS_REGION` differs from where the instances are.
 
 ## 11. Clean up after marking
-Terminate both EC2 instances, delete the security group, the IAM roles and the OIDC provider, and
+Terminate both EC2 instances, delete the security group, the IAM user (and its access key), the IAM role, and
 check Billing shows no running resources.
