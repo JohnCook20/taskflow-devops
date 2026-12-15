@@ -66,3 +66,7 @@ def test_metrics_exposed(client):
     assert "taskflow_http_requests_total" in body
     assert "taskflow_tasks_total 1.0" in body
     assert "taskflow_build_info" in body
+
+
+def test_deliberate_failure():
+    assert 1 == 2
