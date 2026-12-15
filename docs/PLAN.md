@@ -12,7 +12,7 @@ A lightweight REST API for creating and tracking tasks, delivered through an aut
 | US-03 | As a user I can view, update and delete a task | Must | 200/204, unknown id → 404 |
 | US-04 | As an operator I can check service health | Must | GET /health returns status + version + environment |
 | US-05 | As a developer, every push is linted, tested and built automatically | Must | Pipeline fails on lint error, failing test or coverage < 90% |
-| US-06 | As a developer, passing builds are released as versioned container images | Must | Image tagged 1.0.<run number> in the registry |
+| US-06 | As a developer, passing builds are released as versioned container images | Must | Image tagged 1.0.N in the registry (N = pipeline run number) |
 | US-07 | As an operator, changes deploy to staging then production with an approval gate | Must | Smoke test passes before promotion |
 | US-08 | As an operator I can see request rate, errors and latency | Should | Grafana dashboard + Prometheus alerts |
 | US-09 | As an operator, a bad release can be rolled back | Should | kubectl rollout undo on failure |
